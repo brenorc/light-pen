@@ -22,6 +22,11 @@ final class DrawingView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
+        NSLog("Pen: mouseDown at %@", NSStringFromPoint(event.locationInWindow))
+        // Pull keyboard focus (Esc, color/size keys) to the screen being drawn on.
+        if window?.isKeyWindow == false {
+            window?.makeKey()
+        }
         currentStroke = Stroke(
             points: [convert(event.locationInWindow, from: nil)],
             color: strokeColor,
@@ -40,6 +45,7 @@ final class DrawingView: NSView {
         if let stroke = currentStroke, stroke.points.count > 1 {
             strokes.append(stroke)
         }
+        NSLog("Pen: mouseUp — %d stroke(s), last has %d point(s)", strokes.count, strokes.last?.points.count ?? 0)
         currentStroke = nil
         needsDisplay = true
     }

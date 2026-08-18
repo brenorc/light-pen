@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ("Huge", 14),
     ]
 
-    private var overlay: OverlayWindow!
+    private var overlays: [OverlayWindow] = []
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey!
     private var toggleItem: NSMenuItem!
@@ -30,21 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var sizeIndex = 1
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard let screen = NSScreen.main else { return }
-
-        overlay = OverlayWindow(screen: screen)
-        overlay.drawingView.onEscape = { [weak self] in
-            self?.setDrawing(false)
-        }
-        overlay.drawingView.onColorKey = { [weak self] index in
-            self?.selectColor(at: index)
-        }
-        overlay.drawingView.onSizeKey = { [weak self] delta in
-            self?.adjustSize(by: delta)
-        }
-        overlay.orderFrontRegardless()
-        applyPenSettings()
-
+        buildOverlays()
         setUpStatusItem()
 
         hotKey = HotKey(
@@ -52,8 +38,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             modifiers: UInt32(controlKey | optionKey | cmdKey)
         ) { [weak self] in
             guard let self else { return }
+            NSLog("Pen: hotkey fired")
             self.setDrawing(!self.isDrawing)
         }
+
+        // Displays added/removed or resolution changed: rebuild the overlays.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            NSLog("Pen: screen configuration changed")
+            self?.buildOverlays()
+        }
+        NSLog("Pen: launched with %d overlay(s)", overlays.count)
+    }
+
+    private func buildOverlays() {
+        for overlay in overlays {
+            overlay.orderOut(nil)
+        }
+        overlays = NSScreen.screens.map { screen in
+            let overlay = OverlayWindow(screen: screen)
+            overlay.drawingView.onEscape = { [weak self] in
+                self?.setDrawing(false)
+            }
+            overlay.drawingView.onColorKey = { [weak self] index in
+                self?.selectColor(at: index)
+            }
+            overlay.drawingView.onSizeKey = { [weak self] delta in
+                self?.adjustSize(by: delta)
+            }
+            overlay.ignoresMouseEvents = !isDrawing
+            overlay.orderFrontRegardless()
+            return overlay
+        }
+        applyPenSettings()
     }
 
     private func setUpStatusItem() {
@@ -131,7 +151,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func clear() {
-        overlay.drawingView.clear()
+        for overlay in overlays {
+            overlay.drawingView.clear()
+        }
     }
 
     @objc private func selectColorItem(_ sender: NSMenuItem) {
@@ -157,8 +179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyPenSettings() {
-        overlay.drawingView.strokeColor = Self.colors[colorIndex].color
-        overlay.drawingView.strokeWidth = Self.sizes[sizeIndex].width
+        for overlay in overlays {
+            overlay.drawingView.strokeColor = Self.colors[colorIndex].color
+            overlay.drawingView.strokeWidth = Self.sizes[sizeIndex].width
+        }
         refreshMenuState()
     }
 
@@ -173,17 +197,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setDrawing(_ drawing: Bool) {
+        NSLog("Pen: setDrawing(%@)", drawing ? "true" : "false")
         isDrawing = drawing
-        overlay.ignoresMouseEvents = !drawing
         toggleItem.title = drawing ? "Stop Drawing" : "Start Drawing"
+        for overlay in overlays {
+            overlay.ignoresMouseEvents = !drawing
+        }
         if drawing {
             NSApp.activate(ignoringOtherApps: true)
-            overlay.makeKeyAndOrderFront(nil)
-            overlay.invalidateCursorRects(for: overlay.drawingView)
+            for overlay in overlays {
+                overlay.orderFrontRegardless()
+                overlay.invalidateCursorRects(for: overlay.drawingView)
+            }
+            // Keyboard focus starts on the screen the cursor is on; clicking
+            // another screen moves it there (see DrawingView.mouseDown).
+            let mouse = NSEvent.mouseLocation
+            let target = overlays.first { $0.frame.contains(mouse) } ?? overlays.first
+            target?.makeKeyAndOrderFront(nil)
         } else {
-            // Leaving draw mode wipes the screen — presentation-friendly default.
-            overlay.drawingView.clear()
-            overlay.resignKey()
+            // Leaving draw mode wipes the screens — presentation-friendly default.
+            for overlay in overlays {
+                overlay.drawingView.clear()
+                overlay.resignKey()
+            }
         }
     }
 }

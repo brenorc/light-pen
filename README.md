@@ -26,6 +26,7 @@ When screen sharing, share the **screen** (not a single app window) — window s
 
 - [x] Phase 1 — transparent click-through overlay, global hotkey, raw strokes
 - [x] Colors and pen sizes
+- [x] Multi-display support (one overlay per screen, hotplug-aware)
 - [ ] Phase 2 — stroke smoothing: live One Euro filter + Catmull-Rom, then RDP simplification + Schneider cubic-Bézier fitting on release
 - [ ] Phase 3 — tune smoothing against Canva pen reference recordings
-- [ ] Phase 4 — undo, auto-fade strokes, multi-display support
+- [ ] Phase 4 — undo, auto-fade strokes
