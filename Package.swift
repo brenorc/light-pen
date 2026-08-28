@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "Pen",
+    name: "LightPen",
     platforms: [.macOS(.v13)],
     targets: [
-        .executableTarget(name: "Pen", path: "Sources/Pen")
+        .executableTarget(name: "LightPen", path: "Sources/Pen")
     ]
 )

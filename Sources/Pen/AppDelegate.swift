@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static let colors: [(name: String, color: NSColor)] = [
@@ -18,16 +19,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ("Thick", 8),
         ("Huge", 14),
     ]
+    // Handwriting-style faces bundled with every stock macOS install.
+    static let fonts: [(name: String, postScriptName: String)] = [
+        ("Bradley Hand", "BradleyHandITCTT-Bold"),
+        ("Marker Felt", "MarkerFelt-Wide"),
+        ("Noteworthy", "Noteworthy-Bold"),
+        ("Chalkboard SE", "ChalkboardSE-Regular"),
+        ("Snell Roundhand", "SnellRoundhand-Bold"),
+    ]
 
     private var overlays: [OverlayWindow] = []
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey!
     private var toggleItem: NSMenuItem!
+    private var smoothingItem: NSMenuItem!
     private var colorMenu: NSMenu!
     private var sizeMenu: NSMenu!
+    private var fontMenu: NSMenu!
+    private var launchAtLoginItem: NSMenuItem!
     private var isDrawing = false
     private var colorIndex = 0
     private var sizeIndex = 1
+    private var fontIndex = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildOverlays()
@@ -38,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             modifiers: UInt32(controlKey | optionKey | cmdKey)
         ) { [weak self] in
             guard let self else { return }
-            NSLog("Pen: hotkey fired")
+            NSLog("LightPen: hotkey fired")
             self.setDrawing(!self.isDrawing)
         }
 
@@ -48,10 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            NSLog("Pen: screen configuration changed")
+            NSLog("LightPen: screen configuration changed")
             self?.buildOverlays()
         }
-        NSLog("Pen: launched with %d overlay(s)", overlays.count)
+        NSLog("LightPen: launched with %d overlay(s)", overlays.count)
     }
 
     private func buildOverlays() {
@@ -70,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.adjustSize(by: delta)
             }
             overlay.ignoresMouseEvents = !isDrawing
+            overlay.drawingView.smoothingEnabled = (smoothingItem as NSMenuItem?)?.state != .off
             overlay.orderFrontRegardless()
             return overlay
         }
@@ -80,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(
             systemSymbolName: "pencil.tip",
-            accessibilityDescription: "Pen"
+            accessibilityDescription: "Light Pen"
         )
 
         let menu = NSMenu()
@@ -126,8 +140,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sizeItem.submenu = sizeMenu
         menu.addItem(sizeItem)
 
+        fontMenu = NSMenu()
+        for (index, entry) in Self.fonts.enumerated() {
+            let item = NSMenuItem(title: entry.name, action: #selector(selectFontItem(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            fontMenu.addItem(item)
+        }
+        let fontItem = NSMenuItem(title: "Font", action: nil, keyEquivalent: "")
+        fontItem.submenu = fontMenu
+        menu.addItem(fontItem)
+
+        smoothingItem = NSMenuItem(title: "Smooth Strokes", action: #selector(toggleSmoothing), keyEquivalent: "")
+        smoothingItem.target = self
+        smoothingItem.state = .on
+        menu.addItem(smoothingItem)
+
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit Pen", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+
+        launchAtLoginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        launchAtLoginItem.target = self
+        launchAtLoginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(launchAtLoginItem)
+
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit Light Pen", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         statusItem.menu = menu
         refreshMenuState()
@@ -156,12 +193,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func toggleSmoothing() {
+        smoothingItem.state = smoothingItem.state == .on ? .off : .on
+        for overlay in overlays {
+            overlay.drawingView.smoothingEnabled = smoothingItem.state == .on
+        }
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+        } catch {
+            NSLog("LightPen: launch-at-login toggle failed: %@", error.localizedDescription)
+        }
+        launchAtLoginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
     @objc private func selectColorItem(_ sender: NSMenuItem) {
         selectColor(at: sender.tag)
     }
 
     @objc private func selectSizeItem(_ sender: NSMenuItem) {
         sizeIndex = sender.tag
+        applyPenSettings()
+    }
+
+    @objc private func selectFontItem(_ sender: NSMenuItem) {
+        fontIndex = sender.tag
         applyPenSettings()
     }
 
@@ -182,22 +244,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for overlay in overlays {
             overlay.drawingView.strokeColor = Self.colors[colorIndex].color
             overlay.drawingView.strokeWidth = Self.sizes[sizeIndex].width
+            overlay.drawingView.textFontName = Self.fonts[fontIndex].postScriptName
         }
         refreshMenuState()
     }
 
     private func refreshMenuState() {
-        guard let colorMenu, let sizeMenu else { return }
+        guard let colorMenu, let sizeMenu, let fontMenu else { return }
         for item in colorMenu.items {
             item.state = item.tag == colorIndex ? .on : .off
         }
         for item in sizeMenu.items {
             item.state = item.tag == sizeIndex ? .on : .off
         }
+        for item in fontMenu.items {
+            item.state = item.tag == fontIndex ? .on : .off
+        }
     }
 
     private func setDrawing(_ drawing: Bool) {
-        NSLog("Pen: setDrawing(%@)", drawing ? "true" : "false")
+        NSLog("LightPen: setDrawing(%@)", drawing ? "true" : "false")
         isDrawing = drawing
         toggleItem.title = drawing ? "Stop Drawing" : "Start Drawing"
         for overlay in overlays {
